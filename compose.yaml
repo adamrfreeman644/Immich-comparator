@@ -1,0 +1,10 @@
+services:
+  comparator:
+    build: .
+    container_name: immich-comparator
+    ports:
+      - "8095:8095"
+    env_file: .env
+    volumes:
+      - /mnt/user/appdata/immich-comparator:/data
+    restart: unless-stopped
