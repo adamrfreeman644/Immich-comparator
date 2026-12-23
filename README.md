@@ -18,3 +18,5 @@ The fixture test uses no Immich credentials, does not make network requests, and
 When enabled in Rules, comparable photo previews are processed locally in the browser at equal dimensions. A relative edge/detail score may prefer a visibly sharper copy over the resolution/size default. Different framing/exposure, strong noise, low detail, ties or missing previews remain neutral. This is a conservative heuristic, not an original-file or identity guarantee; scores are relative within a group. Changing the retained copy manually overrides the suggestion, and independent metadata picks are unchanged. Already saved review plans are not changed. Sharpness is not applied to videos.
 
 Run synthetic sharpness tests: node test_sharpness.js
+
+Protected albums support both embedded asset lists and the current Immich read-only timeline API. Membership must agree with the album count and remain unchanged during the check; incomplete, duplicated, inaccessible or changing memberships stop scanning and plan approval.

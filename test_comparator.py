@@ -47,6 +47,30 @@ class ComparatorTests(unittest.TestCase):
         g=self.first(); self.post("/settings",{"protected":["album"]})
         self.assertEqual(self.first()["category"],"Protected")
         self.assertEqual(self.post("/review",{"plans":[self.plan(g)]}).status_code,409)
+    def test_protected_timeline_complete_and_fail_closed(self):
+        class Result:
+            def __init__(self,data): self.data=data
+            def json(self): return self.data
+        self.post("/settings",{"protected":["album"]})
+        detail={"assetCount":2,"updatedAt":"fixed","lastModifiedAssetTimestamp":"fixed"}
+        counts=[{"count":1,"timeBucket":"bucket1"},{"count":1,"timeBucket":"bucket2"}]
+        ids={"bucket1":[self.a["id"]],"bucket2":["other"]}
+        def newer_api(path,**kwargs):
+            if path=="albums": return Result(self.albums)
+            if path=="albums/album": return Result(detail)
+            if path=="duplicates": return Result(self.groups)
+            if path=="timeline/buckets": return Result(counts)
+            if path=="timeline/bucket": return Result({"id":ids[kwargs["params"]["timeBucket"]]})
+            raise AssertionError(path)
+        with patch.object(m,"api",newer_api):
+            self.assertEqual(self.first()["category"],"Protected")
+            ids["bucket2"]=[self.a["id"]]
+            self.assertEqual(self.get("/scan").status_code,502)
+            ids["bucket2"]=[]
+            self.assertEqual(self.get("/scan").status_code,502)
+            ids["bucket2"]=["other"]
+            counts.pop()
+            self.assertEqual(self.get("/scan").status_code,502)
     def test_stale_plan(self):
         self.post("/settings",{"protected":[]}); old=self.first(); plan=self.plan(old)
         self.assertEqual(self.post("/review",{"plans":[plan]}).status_code,200)

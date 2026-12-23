@@ -55,19 +55,49 @@ def configured_rules():
 
 SELECTABLE = ("EXIF date", "Asset date", "GPS", "Camera", "Make", "Description", "Favourite", "Rating")
 
+def protected_album_ids(aid):
+    detail=api("albums/" + aid).json()
+    expected=detail.get("assetCount")
+    if type(expected) is not int or expected<0:
+        raise RuntimeError("Protected album count unavailable; scan stopped")
+    ids=set()
+    if isinstance(detail.get("assets"),list):
+        assets=detail["assets"]
+        ids={a.get("id") for a in assets if isinstance(a,dict) and isinstance(a.get("id"),str)}
+        if len(assets)!=expected or len(ids)!=expected:
+            raise RuntimeError("Incomplete protected album membership; scan stopped")
+    else:
+        # Current Immich provides album metadata separately from asset timeline.
+        params={"albumId":aid,"withStacked":"false"}
+        buckets=api("timeline/buckets",params=params).json()
+        if not isinstance(buckets,list):
+            raise RuntimeError("Protected album timeline unavailable; scan stopped")
+        total=0
+        for bucket in buckets:
+            if not isinstance(bucket,dict) or type(bucket.get("count")) is not int or not isinstance(bucket.get("timeBucket"),str):
+                raise RuntimeError("Invalid protected album timeline; scan stopped")
+            result=api("timeline/bucket",params={**params,"timeBucket":bucket["timeBucket"]}).json()
+            values=result.get("id") if isinstance(result,dict) else [x.get("id") for x in result if isinstance(x,dict)] if isinstance(result,list) else None
+            if not isinstance(values,list) or len(values)!=bucket["count"] or not all(isinstance(v,str) and v for v in values) or len(set(values))!=len(values) or ids.intersection(values):
+                raise RuntimeError("Incomplete protected album timeline; scan stopped")
+            ids.update(values)
+            total+=bucket["count"]
+        if total!=expected or len(ids)!=expected:
+            raise RuntimeError("Protected album membership count differs; scan stopped")
+        check=api("albums/"+aid).json()
+        if any(check.get(key)!=detail.get(key) for key in ("assetCount","updatedAt","lastModifiedAssetTimestamp")):
+            raise RuntimeError("Protected album changed during scan; refresh to retry")
+    return ids
+
 def album_state():
     albums = api("albums").json()
     protected = set(setting("protected", []))
     known = {a["id"] for a in albums}
     if not protected <= known:
         raise RuntimeError("A protected album is inaccessible; scan stopped")
-    ids = set()
+    ids=set()
     for aid in protected:
-        detail = api("albums/" + aid).json()
-        assets = detail["assets"]
-        if detail.get("assetCount", len(assets)) != len(assets):
-            raise RuntimeError("Incomplete protected album membership")
-        ids.update(a["id"] for a in assets)
+        ids.update(protected_album_ids(aid))
     return albums, ids
 
 def fields(a):
