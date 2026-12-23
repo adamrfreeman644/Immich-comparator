@@ -54,6 +54,12 @@ class ComparatorTests(unittest.TestCase):
         self.assertNotEqual(self.first()["revision"],old["revision"])
         self.assertEqual(self.get("/scan").json["reviewed"],[])
         self.assertEqual(self.post("/review",{"plans":[plan]}).status_code,409)
+    def test_sharpness_rule_migrates_and_can_be_disabled(self):
+        m.save("rules",{"resolution":False,"size":True,"earliest":True})
+        self.assertTrue(self.get("/scan").json["rules"]["sharpness"])
+        self.assertFalse(self.get("/scan").json["rules"]["resolution"])
+        self.assertEqual(self.post("/settings",{"rules":{"resolution":False,"size":True,"earliest":True,"sharpness":False}}).status_code,200)
+        self.assertFalse(self.get("/scan").json["rules"]["sharpness"])
     def test_ordering_stable(self):
         self.post("/settings",{"protected":[]})
         old=self.first()

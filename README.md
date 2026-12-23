@@ -14,3 +14,7 @@ Confirm protected albums (or explicitly confirm none) before approving any revie
 Run the isolated fixture tests with: python -m unittest -v test_comparator
 The fixture test uses no Immich credentials, does not make network requests, and writes only to a temporary test database.
 
+## Photo sharpness preference
+When enabled in Rules, comparable photo previews are processed locally in the browser at equal dimensions. A relative edge/detail score may prefer a visibly sharper copy over the resolution/size default. Different framing/exposure, strong noise, low detail, ties or missing previews remain neutral. This is a conservative heuristic, not an original-file or identity guarantee; scores are relative within a group. Changing the retained copy manually overrides the suggestion, and independent metadata picks are unchanged. Already saved review plans are not changed. Sharpness is not applied to videos.
+
+Run synthetic sharpness tests: node test_sharpness.js

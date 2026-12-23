@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const q=require('./static/sharpness.js');
+const W=128,H=128;
+const detail=Float32Array.from({length:W*H},(_,i)=>{let x=i%W,y=Math.floor(i/W);return 55+((Math.floor(x/12)+Math.floor(y/16))%2)*150+(x%31<2?30:0)});
+let blur=detail;for(let i=0;i<5;i++)blur=q.smooth(blur,W,H);
+let r=q.decide([detail,blur],W,H);console.log('sharp vs blur',r);assert.equal(r.preferred,0);
+r=q.decide([detail,detail],W,H);console.log('same detail',r);assert.equal(r.preferred,null);
+const noisy=Float32Array.from(detail,(v,i)=>Math.max(0,Math.min(255,v+((i*23+i%W*17)%67)-33)));
+r=q.decide([detail,noisy],W,H);console.log('noise',r);assert.equal(r.preferred,null);
+r=q.decide([detail,new Float32Array(W*H).fill(127)],W,H);console.log('unassessable',r);assert.equal(r.preferred,null);
+const edit=Float32Array.from(detail,v=>255-v);r=q.decide([detail,edit],W,H);console.log('different edit',r);assert.equal(r.preferred,null);
+let enlarged=Float32Array.from({length:W*H*4},(_,i)=>{let x=i%(W*2),y=Math.floor(i/(W*2));return detail[Math.floor(y/2)*W+Math.floor(x/2)]});
+const resized=Float32Array.from({length:W*H},(_,i)=>{let x=i%W,y=Math.floor(i/W);return enlarged[(2*y)*(2*W)+2*x]});
+r=q.decide([detail,resized],W,H);console.log('resized neutral',r);assert.equal(r.preferred,null);
+r=q.decide([detail,resized,blur],W,H,2);console.log('prefer sharper over blurry baseline',r);assert.notEqual(r.preferred,2);assert.notEqual(r.preferred,null);
+console.log('Passed sharpness fixtures');

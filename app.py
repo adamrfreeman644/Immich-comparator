@@ -48,6 +48,11 @@ def save(key, value):
     with connect() as db:
         db.execute("insert or replace into settings values (?,?)", (key,json.dumps(value)))
 
+DEFAULT_RULES={"resolution":True,"size":True,"earliest":True,"sharpness":True}
+
+def configured_rules():
+    return {**DEFAULT_RULES,**setting("rules",{})}
+
 SELECTABLE = ("EXIF date", "Asset date", "GPS", "Camera", "Make", "Description", "Favourite", "Rating")
 
 def album_state():
@@ -84,7 +89,7 @@ def classify(g, protected):
     assets=sorted(g["assets"],key=lambda a:a["id"])
     if len(assets)<2: return None
     rows=[fields(a) for a in assets]
-    rules=setting("rules",{"resolution":True,"size":True,"earliest":True})
+    rules=configured_rules()
     keep=max(range(len(assets)),key=lambda i:(pixels(assets[i]) if rules.get("resolution") else 0,(rows[i]["Bytes"] or 0) if rules.get("size") else 0))
     exact=bool(assets[0].get("checksum")) and all(a.get("checksum")==assets[0]["checksum"] for a in assets)
     different=[k for k in rows[0] if any(r[k]!=rows[0][k] for r in rows)]
@@ -121,7 +126,7 @@ def scan():
         reviewed={r[0]:json.loads(r[1]) for r in db.execute("select id,plan from reviews")}
     result=[g for g in (classify(g,protected) for g in groups) if g]
     valid=[g["id"] for g in result if g["category"]!="Protected" and reviewed.get(g["id"],{}).get("snapshot",{}).get("revision")==g["revision"]]
-    return jsonify(groups=result,albums=[{"id":a["id"],"name":a.get("albumName")} for a in albums],protected=setting("protected",[]),protection_confirmed=setting("protection_confirmed",False),rules=setting("rules",{"resolution":True,"size":True,"earliest":True}),reviewed=valid)
+    return jsonify(groups=result,albums=[{"id":a["id"],"name":a.get("albumName")} for a in albums],protected=setting("protected",[]),protection_confirmed=setting("protection_confirmed",False),rules=configured_rules(),reviewed=valid)
 
 @app.post("/settings")
 def settings():
@@ -131,7 +136,7 @@ def settings():
         if not set(body["protected"])<=known: abort(400)
         save("protected",body["protected"])
         save("protection_confirmed",True)
-    if "rules" in body: save("rules",{k:bool(body["rules"].get(k)) for k in ("resolution","size","earliest")})
+    if "rules" in body: save("rules",{k:bool(body["rules"].get(k)) for k in DEFAULT_RULES})
     return jsonify(ok=True)
 
 @app.get("/preview/<uuid:aid>")
