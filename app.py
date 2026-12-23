@@ -32,10 +32,10 @@ def authenticate():
     if request.method == "POST" and not request.is_json:
         abort(415)
 
-def api(path, **kwargs):
+def api(path, headers=None, **kwargs):
     if not BASE or not KEY:
         raise RuntimeError("Configure IMMICH_URL and IMMICH_API_KEY")
-    r = requests.get(BASE + "/api/" + path, headers={"x-api-key": KEY}, timeout=60, **kwargs)
+    r = requests.get(BASE + "/api/" + path, headers={"x-api-key": KEY, **(headers or {})}, timeout=60, **kwargs)
     r.raise_for_status()
     return r
 
@@ -81,7 +81,7 @@ def credible(v):
         return False
 
 def classify(g, protected):
-    assets=g["assets"]
+    assets=sorted(g["assets"],key=lambda a:a["id"])
     if len(assets)<2: return None
     rows=[fields(a) for a in assets]
     rules=setting("rules",{"resolution":True,"size":True,"earliest":True})
@@ -103,7 +103,7 @@ def classify(g, protected):
             picks[k]=min(valid,key=lambda i:datetime.fromisoformat(rows[i][k].replace("Z","+00:00")).timestamp()) if valid else keep
         elif k=="Favourite": picks[k]=next((i for i in candidates if rows[i][k]),keep)
         else: picks[k]=keep if keep in candidates else (candidates[0] if candidates else keep)
-    revision = hashlib.sha256(json.dumps({"assets":[a["id"] for a in assets],"rows":rows,"exact":exact},sort_keys=True,default=str).encode()).hexdigest()
+    revision = hashlib.sha256(json.dumps({"assets":[{"id":a["id"],"type":a.get("type"),"checksum":a.get("checksum")} for a in assets],"rows":rows,"exact":exact},sort_keys=True,default=str).encode()).hexdigest()
     return {"revision":revision,"id":g["duplicateId"],"assets":[{"id":a["id"],"type":a.get("type")} for a in assets],"rows":rows,"keep":keep,"picks":picks,"category":category,"exact":exact,"different":different}
 
 @app.errorhandler(Exception)
@@ -138,6 +138,26 @@ def settings():
 def preview(aid):
     r=api(f"assets/{aid}/thumbnail",params={"size":"preview"})
     return Response(r.content,content_type=r.headers.get("Content-Type","image/jpeg"),headers={"Cache-Control":"private, max-age=300"})
+
+@app.get("/video/<uuid:aid>")
+def video(aid):
+    # Stream Immich's playback representation, preserving byte ranges for seeking.
+    headers={"Accept-Encoding":"identity"}
+    if request.headers.get("Range"):
+        headers["Range"]=request.headers["Range"]
+    upstream=api(f"assets/{aid}/video/playback",headers=headers,stream=True)
+    response_headers={"Cache-Control":"private, no-store"}
+    for name in ("Content-Type","Content-Length","Content-Range","Accept-Ranges"):
+        if name in upstream.headers:
+            response_headers[name]=upstream.headers[name]
+    def chunks():
+        try:
+            yield from upstream.iter_content(chunk_size=256*1024)
+        finally:
+            upstream.close()
+    response=Response(chunks(),status=upstream.status_code,headers=response_headers)
+    response.call_on_close(upstream.close)
+    return response
 
 @app.post("/review")
 def review():

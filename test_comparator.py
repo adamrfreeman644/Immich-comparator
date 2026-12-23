@@ -54,6 +54,29 @@ class ComparatorTests(unittest.TestCase):
         self.assertNotEqual(self.first()["revision"],old["revision"])
         self.assertEqual(self.get("/scan").json["reviewed"],[])
         self.assertEqual(self.post("/review",{"plans":[plan]}).status_code,409)
+    def test_ordering_stable(self):
+        self.post("/settings",{"protected":[]})
+        old=self.first()
+        self.assertEqual(self.post("/review",{"plans":[self.plan(old)]}).status_code,200)
+        self.groups[0]["assets"].reverse()
+        self.assertEqual(self.first()["revision"],old["revision"])
+        self.assertEqual(self.get("/scan").json["reviewed"],["g"])
+    def test_video_range_read_only(self):
+        class Upstream:
+            status_code=206
+            headers={"Content-Type":"video/mp4","Content-Range":"bytes 1-3/5","Content-Length":"3","Accept-Ranges":"bytes"}
+            def iter_content(self,chunk_size): yield b"abc"
+            def close(self): pass
+        def api(path,**kwargs):
+            self.assertEqual(path,"assets/00000000-0000-0000-0000-000000000000/video/playback")
+            self.assertEqual(kwargs["headers"]["Range"],"bytes=1-3")
+            self.assertTrue(kwargs["stream"])
+            return Upstream()
+        with patch.object(m,"api",api):
+            r=self.client.get("/video/00000000-0000-0000-0000-000000000000",headers={**self.headers,"Range":"bytes=1-3"})
+            self.assertEqual(r.status_code,206)
+            self.assertEqual(r.headers["Content-Range"],"bytes 1-3/5")
+            self.assertEqual(r.data,b"abc")
     def test_exact_vs_visual(self):
         self.assertFalse(self.first()["exact"])
         self.b["checksum"]="one"
