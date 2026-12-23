@@ -1,5 +1,6 @@
-import os, json, hmac, sqlite3
+import os, json, hmac, sqlite3, hashlib
 from datetime import datetime
+from contextlib import contextmanager
 from flask import Flask, request, jsonify, render_template, Response, abort
 import requests
 
@@ -7,9 +8,19 @@ app = Flask(__name__)
 BASE = os.environ.get("IMMICH_URL", "").rstrip("/")
 KEY = os.environ.get("IMMICH_API_KEY", "")
 PASSWORD = os.environ.get("COMPARATOR_PASSWORD", "")
-DB = "/data/comparator.db"
-os.makedirs("/data", exist_ok=True)
-with sqlite3.connect(DB) as db:
+DATA_DIR = os.environ.get("COMPARATOR_DATA_DIR", "/data")
+DB = os.path.join(DATA_DIR, "comparator.db")
+os.makedirs(DATA_DIR, exist_ok=True)
+@contextmanager
+def connect():
+    db=sqlite3.connect(DB)
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+with connect() as db:
     db.execute("create table if not exists settings (key text primary key, value text)")
     db.execute("create table if not exists reviews (id text primary key, plan text, created text)")
 
@@ -29,13 +40,15 @@ def api(path, **kwargs):
     return r
 
 def setting(key, default):
-    with sqlite3.connect(DB) as db:
+    with connect() as db:
         row = db.execute("select value from settings where key=?", (key,)).fetchone()
     return json.loads(row[0]) if row else default
 
 def save(key, value):
-    with sqlite3.connect(DB) as db:
+    with connect() as db:
         db.execute("insert or replace into settings values (?,?)", (key,json.dumps(value)))
+
+SELECTABLE = ("EXIF date", "Asset date", "GPS", "Camera", "Make", "Description", "Favourite", "Rating")
 
 def album_state():
     albums = api("albums").json()
@@ -54,7 +67,7 @@ def album_state():
 
 def fields(a):
     e = a.get("exifInfo") or {}
-    return {"Filename":a.get("originalFileName"),"Resolution":f'{e.get("exifImageWidth") or 0} × {e.get("exifImageHeight") or 0}',"Bytes":e.get("fileSizeInByte"),"EXIF date":e.get("dateTimeOriginal"),"Asset date":a.get("fileCreatedAt"),"GPS":[e.get("latitude"),e.get("longitude")] if e.get("latitude") is not None and e.get("longitude") is not None else None,"Camera":e.get("model"),"Make":e.get("make"),"Description":e.get("description"),"Favourite":a.get("isFavorite"),"Rating":e.get("rating"),"Duration":a.get("duration")}
+    return {"Filename":a.get("originalFileName"),"Resolution":f'{e.get("exifImageWidth") or 0} � {e.get("exifImageHeight") or 0}',"Bytes":e.get("fileSizeInByte"),"EXIF date":e.get("dateTimeOriginal"),"Asset date":a.get("fileCreatedAt"),"GPS":[e.get("latitude"),e.get("longitude")] if e.get("latitude") is not None and e.get("longitude") is not None else None,"Camera":e.get("model"),"Make":e.get("make"),"Description":e.get("description"),"Favourite":a.get("isFavorite"),"Rating":e.get("rating"),"Duration":a.get("duration")}
 
 def pixels(a):
     e=a.get("exifInfo") or {}
@@ -83,14 +96,15 @@ def classify(g, protected):
     elif "Resolution" in different: category="Resolution"
     else: category="Visual review"
     picks={}
-    for k in rows[0]:
+    for k in SELECTABLE:
         candidates=[i for i,r in enumerate(rows) if r[k] is not None and r[k]!=""]
         if k in ("EXIF date","Asset date") and rules.get("earliest"):
             valid=[i for i in candidates if credible(rows[i][k])]
             picks[k]=min(valid,key=lambda i:datetime.fromisoformat(rows[i][k].replace("Z","+00:00")).timestamp()) if valid else keep
         elif k=="Favourite": picks[k]=next((i for i in candidates if rows[i][k]),keep)
         else: picks[k]=keep if keep in candidates else (candidates[0] if candidates else keep)
-    return {"id":g["duplicateId"],"assets":[{"id":a["id"],"type":a.get("type")} for a in assets],"rows":rows,"keep":keep,"picks":picks,"category":category,"exact":exact,"different":different}
+    revision = hashlib.sha256(json.dumps({"assets":[a["id"] for a in assets],"rows":rows,"exact":exact},sort_keys=True,default=str).encode()).hexdigest()
+    return {"revision":revision,"id":g["duplicateId"],"assets":[{"id":a["id"],"type":a.get("type")} for a in assets],"rows":rows,"keep":keep,"picks":picks,"category":category,"exact":exact,"different":different}
 
 @app.errorhandler(Exception)
 def error(e):
@@ -103,10 +117,11 @@ def home(): return render_template("index.html")
 def scan():
     albums, protected=album_state()
     groups=api("duplicates").json()
-    with sqlite3.connect(DB) as db:
-        reviewed={r[0] for r in db.execute("select id from reviews")}
-    result=[classify(g,protected) for g in groups]
-    return jsonify(groups=[g for g in result if g],albums=[{"id":a["id"],"name":a.get("albumName")} for a in albums],protected=setting("protected",[]),rules=setting("rules",{"resolution":True,"size":True,"earliest":True}),reviewed=list(reviewed))
+    with connect() as db:
+        reviewed={r[0]:json.loads(r[1]) for r in db.execute("select id,plan from reviews")}
+    result=[g for g in (classify(g,protected) for g in groups) if g]
+    valid=[g["id"] for g in result if g["category"]!="Protected" and reviewed.get(g["id"],{}).get("snapshot",{}).get("revision")==g["revision"]]
+    return jsonify(groups=result,albums=[{"id":a["id"],"name":a.get("albumName")} for a in albums],protected=setting("protected",[]),protection_confirmed=setting("protection_confirmed",False),rules=setting("rules",{"resolution":True,"size":True,"earliest":True}),reviewed=valid)
 
 @app.post("/settings")
 def settings():
@@ -115,6 +130,7 @@ def settings():
         known={a["id"] for a in api("albums").json()}
         if not set(body["protected"])<=known: abort(400)
         save("protected",body["protected"])
+        save("protection_confirmed",True)
     if "rules" in body: save("rules",{k:bool(body["rules"].get(k)) for k in ("resolution","size","earliest")})
     return jsonify(ok=True)
 
@@ -126,6 +142,7 @@ def preview(aid):
 @app.post("/review")
 def review():
     body=request.get_json()
+    if not setting("protection_confirmed",False): return jsonify(error="Confirm protected albums before saving plans"),409
     _, protected=album_state()
     groups={g["duplicateId"]:g for g in api("duplicates").json()}
     plans=body["plans"]
@@ -134,16 +151,16 @@ def review():
         g=groups.get(plan["id"])
         if not g: abort(409)
         current=classify(g,protected)
-        if not current or current["category"]=="Protected": abort(409)
+        if not current or current["category"]=="Protected" or plan.get("revision")!=current["revision"]: return jsonify(error="Group changed or protected; refresh and review it again"),409
         n=len(current["assets"])
         if not isinstance(plan["keep"],int) or not 0<=plan["keep"]<n: abort(400)
-        if any(k not in current["rows"][0] or not isinstance(i,int) or not 0<=i<n for k,i in plan["picks"].items()): abort(400)
+        if set(plan.get("picks",{})) != set(SELECTABLE) or any(not isinstance(i,int) or not 0<=i<n for i in plan["picks"].values()): abort(400)
         validated.append((plan["id"],json.dumps({"plan":plan,"snapshot":current}),datetime.now().isoformat()))
-    with sqlite3.connect(DB) as db:
+    with connect() as db:
         db.executemany("insert or replace into reviews values (?,?,?)",validated)
     return jsonify(saved=len(validated),mode="plan only")
 
 @app.get("/history")
 def history():
-    with sqlite3.connect(DB) as db:
+    with connect() as db:
         return jsonify([{"id":i,"plan":json.loads(p),"created":d} for i,p,d in db.execute("select * from reviews order by created desc")])
