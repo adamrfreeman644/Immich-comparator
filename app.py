@@ -67,7 +67,7 @@ def album_state():
 
 def fields(a):
     e = a.get("exifInfo") or {}
-    return {"Filename":a.get("originalFileName"),"Resolution":f'{e.get("exifImageWidth") or 0} � {e.get("exifImageHeight") or 0}',"Bytes":e.get("fileSizeInByte"),"EXIF date":e.get("dateTimeOriginal"),"Asset date":a.get("fileCreatedAt"),"GPS":[e.get("latitude"),e.get("longitude")] if e.get("latitude") is not None and e.get("longitude") is not None else None,"Camera":e.get("model"),"Make":e.get("make"),"Description":e.get("description"),"Favourite":a.get("isFavorite"),"Rating":e.get("rating"),"Duration":a.get("duration")}
+    return {"Filename":a.get("originalFileName"),"Resolution":f'{e.get("exifImageWidth") or 0} x {e.get("exifImageHeight") or 0}',"Bytes":e.get("fileSizeInByte"),"EXIF date":e.get("dateTimeOriginal"),"Asset date":a.get("fileCreatedAt"),"GPS":[e.get("latitude"),e.get("longitude")] if e.get("latitude") is not None and e.get("longitude") is not None else None,"Camera":e.get("model"),"Make":e.get("make"),"Description":e.get("description"),"Favourite":a.get("isFavorite"),"Rating":e.get("rating"),"Duration":a.get("duration")}
 
 def pixels(a):
     e=a.get("exifInfo") or {}
