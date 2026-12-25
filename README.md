@@ -1,6 +1,6 @@
 # Immich Comparator
 
-Early read-only review prototype for Immich duplicate groups. Desktop and tablet portrait/landscape UI, independent image and metadata recommendations, protected album exclusions, category queues and persistent review plans.
+Current read-only review prototype for Immich duplicate groups (source revision [`65b0354`](https://github.com/adamrfreeman644/Immich-comparator/commit/65b035428d9d6bfe9d9b7b52d95697d776d5a277), including the validated timeline fallback for protected-album membership). Desktop and tablet portrait/landscape UI, independent image and metadata recommendations, protected album exclusions, category queues and persistent review plans.
 
 ## Unraid
 Clone this repository, copy .env.example to .env, set the internal Immich URL, a read-only API key with duplicate, asset and album read permissions, and a strong comparator password. Run docker compose up -d --build. Open the Unraid host on port 8095. Basic authentication accepts any username and the configured password. Use only on a trusted LAN or behind HTTPS; do not expose directly to the internet.
