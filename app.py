@@ -3,6 +3,7 @@ from datetime import datetime
 from contextlib import contextmanager
 from flask import Flask, request, jsonify, render_template, Response, abort
 import requests
+import widget_report
 
 app = Flask(__name__)
 BASE = os.environ.get("IMMICH_URL", "").rstrip("/")
@@ -141,8 +142,26 @@ def classify(g, protected):
     revision = hashlib.sha256(json.dumps({"assets":[{"id":a["id"],"type":a.get("type"),"checksum":a.get("checksum")} for a in assets],"rows":rows,"exact":exact},sort_keys=True,default=str).encode()).hexdigest()
     return {"revision":revision,"id":g["duplicateId"],"assets":[{"id":a["id"],"type":a.get("type")} for a in assets],"rows":rows,"keep":keep,"picks":picks,"category":category,"exact":exact,"different":different}
 
+def widget_snapshot(groups=None, reviewed=None, generation=None):
+    if not os.environ.get("COMPARATOR_WIDGET_REPORT_DIR"):
+        return
+    try:
+        with connect() as db:
+            count=db.execute("select count(*) from reviews").fetchone()[0]
+        confirmed=setting("protection_confirmed",False)
+        if groups is None:
+            generation=widget_report.invalidate_generation()
+            report=widget_report.invalidated(count,confirmed)
+        else:
+            report=widget_report.summarize(groups,reviewed,confirmed,count)
+        widget_report.publish(report,generation)
+    except Exception:
+        app.logger.warning("Optional widget summary unavailable")
+
 @app.errorhandler(Exception)
 def error(e):
+    if request.endpoint in ("scan", "settings", "review"):
+        widget_snapshot()
     return jsonify(error=str(e)), getattr(e,"code",502)
 
 @app.get("/")
@@ -150,12 +169,14 @@ def home(): return render_template("index.html")
 
 @app.get("/scan")
 def scan():
+    generation=widget_report.begin_scan()
     albums, protected=album_state()
     groups=api("duplicates").json()
     with connect() as db:
         reviewed={r[0]:json.loads(r[1]) for r in db.execute("select id,plan from reviews")}
     result=[g for g in (classify(g,protected) for g in groups) if g]
     valid=[g["id"] for g in result if g["category"]!="Protected" and reviewed.get(g["id"],{}).get("snapshot",{}).get("revision")==g["revision"]]
+    widget_snapshot(result,valid,generation)
     return jsonify(groups=result,albums=[{"id":a["id"],"name":a.get("albumName")} for a in albums],protected=setting("protected",[]),protection_confirmed=setting("protection_confirmed",False),rules=configured_rules(),reviewed=valid)
 
 @app.post("/settings")
@@ -167,6 +188,7 @@ def settings():
         save("protected",body["protected"])
         save("protection_confirmed",True)
     if "rules" in body: save("rules",{k:bool(body["rules"].get(k)) for k in DEFAULT_RULES})
+    widget_snapshot()
     return jsonify(ok=True)
 
 @app.get("/preview/<uuid:aid>")
@@ -213,9 +235,11 @@ def review():
         validated.append((plan["id"],json.dumps({"plan":plan,"snapshot":current}),datetime.now().isoformat()))
     with connect() as db:
         db.executemany("insert or replace into reviews values (?,?,?)",validated)
+    widget_snapshot()
     return jsonify(saved=len(validated),mode="plan only")
 
 @app.get("/history")
 def history():
     with connect() as db:
         return jsonify([{"id":i,"plan":json.loads(p),"created":d} for i,p,d in db.execute("select * from reviews order by created desc")])
+
